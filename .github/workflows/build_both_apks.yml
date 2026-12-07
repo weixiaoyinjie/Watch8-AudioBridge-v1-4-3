@@ -1,0 +1,66 @@
+name: Build Watch8 AudioBridge v1.4.3 (4 APKs)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack source ZIP if needed
+        run: |
+          if [ ! -f settings.gradle ] && [ ! -f settings.gradle.kts ]; then
+            unzip -oq Watch8_AudioBridge_v1_4_3_OneUpload.zip -d .
+          fi
+          test -f wear/build.gradle
+          test -f mobile/build.gradle
+          test -f shortcut_start/build.gradle
+          test -f shortcut_stop/build.gradle
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Check preinstalled Android SDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          test -d "$SDK/platforms/android-35" || { echo 'Missing Android SDK platform 35'; exit 1; }
+          test -d "$SDK/build-tools/35.0.0" || { echo 'Missing Android Build Tools 35.0.0'; exit 1; }
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build four APKs in ONE job
+        run: |
+          for attempt in 1 2 3; do
+            if gradle :wear:assembleDebug :mobile:assembleDebug :shortcut_start:assembleDebug :shortcut_stop:assembleDebug --no-daemon --max-workers=2 --stacktrace; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 60)); fi
+          done
+          exit 1
+
+      - name: Rename output artifacts
+        run: |
+          mkdir -p release
+          cp wear/build/outputs/apk/debug/wear-debug.apk release/Watch8_AudioBridge_WEAR.apk
+          cp mobile/build/outputs/apk/debug/mobile-debug.apk release/Watch8_AudioBridge_PHONE.apk
+          cp shortcut_start/build/outputs/apk/debug/shortcut_start-debug.apk release/AudioBridge-Start.apk
+          cp shortcut_stop/build/outputs/apk/debug/shortcut_stop-debug.apk release/AudioBridge-Stop.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Watch8-AudioBridge-v1-4-3-APKs
+          path: release/*.apk
+          if-no-files-found: error
